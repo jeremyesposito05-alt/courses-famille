@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
-import { doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
+import { doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, serverTimestamp, onSnapshot } from "firebase/firestore";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rules = readFileSync(resolve(here, "../../firebase/firestore-beta.rules"), "utf8");
@@ -24,6 +24,7 @@ const task = (uid, category = "family", changes = {}) => ({
 });
 const familyTask = (id = "test") => doc(db(papa), "households", FAMILY, "tasks", id);
 const privateTask = (uid, id = "test") => doc(db(uid), "users", uid, "tasks", id);
+const workTask = (uid, id = "test") => doc(db(uid), "users", uid, "workTasks", id);
 async function seed(docPath, data) {
   await env.withSecurityRulesDisabled(async ctx => {
     await setDoc(doc(ctx.firestore(), docPath), data);
@@ -31,6 +32,9 @@ async function seed(docPath, data) {
 }
 async function member(uid, active = true) {
   await seed("households/" + FAMILY + "/members/" + uid, { active });
+}
+async function profile(uid, workEnabled = false) {
+  await seed("users/" + uid, { workEnabled });
 }
 async function createOwnedPrivate(uid, id, category = "personal") {
   const ref = privateTask(uid, id);
@@ -40,8 +44,8 @@ async function createOwnedPrivate(uid, id, category = "personal") {
 
 before(async () => {
   const host = process.env.FIRESTORE_EMULATOR_HOST || "";
-  if (!host || host.includes("firestore.googleapis.com")) {
-    throw new Error("Lance les tests uniquement avec Firebase Emulator (FIRESTORE_EMULATOR_HOST requis)");
+  if (!/^(127\.0\.0\.1|localhost):[0-9]{1,5}$/.test(host)) {
+    throw new Error("Tests exclusivement sur émulateur local : FIRESTORE_EMULATOR_HOST doit être localhost:port ou 127.0.0.1:port");
   }
   const [emulatorHost, emulatorPort] = host.split(":");
   env = await initializeTestEnvironment({
@@ -53,6 +57,8 @@ beforeEach(async () => {
   await env.clearFirestore();
   await member(papa);
   await member(maman);
+  await profile(papa, true);
+  await profile(maman, false);
 });
 after(async () => { if (env) await env.cleanup() });
 
@@ -90,12 +96,12 @@ test("Un membre désactivé perd ses autorisations", async () => {
 });
 
 test("Les tâches personnelles sont strictement privées, dans les deux sens", async () => {
-  await createOwnedPrivate(papa, "travail", "work");
+  await createOwnedPrivate(papa, "personnel");
   await createOwnedPrivate(maman, "personnel");
-  await assertFails(getDoc(doc(db(maman), "users", papa, "tasks", "travail")));
+  await assertFails(getDoc(doc(db(maman), "users", papa, "tasks", "personnel")));
   await assertFails(getDoc(doc(db(papa), "users", maman, "tasks", "personnel")));
   await assertFails(getDocs(collection(db(maman), "users", papa, "tasks")));
-  await assertFails(updateDoc(doc(db(maman), "users", papa, "tasks", "travail"), {
+  await assertFails(updateDoc(doc(db(maman), "users", papa, "tasks", "personnel"), {
     status: "done", updatedAt: serverTimestamp(), updatedBy: maman
   }));
 });
@@ -105,6 +111,7 @@ test("Un utilisateur ne peut pas créer ni modifier les permissions de membre", 
   await assertFails(updateDoc(doc(db(papa), "households", FAMILY, "members", maman), { active: false }));
   await assertFails(deleteDoc(doc(db(papa), "households", FAMILY, "members", maman)));
   await assertFails(getDoc(doc(db(papa), "households", FAMILY, "members", maman)));
+  await assertFails(getDocs(collection(db(papa), "households", FAMILY, "members")));
   await assertSucceeds(getDoc(doc(db(papa), "households", FAMILY, "members", papa)));
 });
 
@@ -123,7 +130,7 @@ test("Les dates d'origine et l'auteur ne peuvent pas être falsifiés", async ()
   const ref = familyTask("immutable");
   await assertSucceeds(setDoc(ref, task(papa)));
   await assertFails(updateDoc(ref, { createdBy: maman, updatedBy: papa, updatedAt: serverTimestamp() }));
-  await assertFails(updateDoc(ref, { createdAt: serverTimestamp(), updatedBy: papa, updatedAt: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { createdAt: new Date(2000, 0, 1), updatedBy: papa, updatedAt: serverTimestamp() }));
   await assertFails(updateDoc(ref, { updatedBy: maman, updatedAt: serverTimestamp() }));
 });
 
@@ -142,6 +149,126 @@ test("Un compte non authentifié ne peut pas consulter les données", async () =
 
 test("Un utilisateur ne peut pas modifier l'horodatage de mise à jour", async () => {
   const ref = privateTask(papa, "tracking");
-  await assertSucceeds(setDoc(ref, task(papa, "work")));
+  await assertSucceeds(setDoc(ref, task(papa, "personal")));
   await assertFails(updateDoc(ref, { notes: "changé", updatedBy: papa, updatedAt: new Date(2000, 0, 1) }));
+});
+
+test("Le propriétaire autorisé peut créer, lire, lister, cocher et supprimer ses tâches Pro", async () => {
+  const ref = workTask(papa, "reunion");
+  await assertSucceeds(setDoc(ref, task(papa, "work")));
+  await assertSucceeds(getDoc(ref));
+  await assertSucceeds(getDocs(collection(db(papa), "users", papa, "workTasks")));
+  await assertSucceeds(updateDoc(ref, { status: "done", updatedBy: papa, updatedAt: serverTimestamp() }));
+  await assertSucceeds(deleteDoc(ref));
+});
+
+test("Maman et une personne extérieure ne peuvent ni lire ni écrire dans l'espace Pro de Papa", async () => {
+  await assertSucceeds(setDoc(workTask(papa, "confidentiel"), task(papa, "work")));
+  for (const intruder of [maman, outsider]) {
+    const target = doc(db(intruder), "users", papa, "workTasks", "confidentiel");
+    await assertFails(getDoc(target));
+    await assertFails(getDocs(collection(db(intruder), "users", papa, "workTasks")));
+    await assertFails(setDoc(doc(db(intruder), "users", papa, "workTasks", "intrusion"), task(intruder, "work")));
+    await assertFails(updateDoc(target, { status: "done", updatedBy: intruder, updatedAt: serverTimestamp() }));
+    await assertFails(deleteDoc(target));
+  }
+});
+
+test("Un propriétaire sans droit Pro ne peut pas utiliser sa propre collection professionnelle", async () => {
+  const target = workTask(maman, "interdit");
+  await assertFails(setDoc(target, task(maman, "work")));
+  await assertFails(getDoc(target));
+  await assertFails(getDocs(collection(db(maman), "users", maman, "workTasks")));
+  await assertFails(deleteDoc(target));
+  // Un profil absent ou un faux booléen ne doit pas accorder ce droit.
+  await assertFails(setDoc(workTask(outsider), task(outsider, "work")));
+  await profile(outsider, "true");
+  await assertFails(setDoc(workTask(outsider), task(outsider, "work")));
+});
+
+test("Aucun client, y compris Papa, ne peut s'attribuer ou modifier workEnabled", async () => {
+  for (const caller of [papa, maman, outsider]) {
+    const callerDb = db(caller);
+    await assertFails(setDoc(doc(callerDb, "users", caller), { workEnabled: true }));
+    await assertFails(updateDoc(doc(callerDb, "users", papa), { workEnabled: true }));
+    await assertFails(deleteDoc(doc(callerDb, "users", papa)));
+    await assertFails(getDocs(collection(callerDb, "users")));
+  }
+  await assertSucceeds(getDoc(doc(db(papa), "users", papa)));
+  await assertSucceeds(getDoc(doc(db(maman), "users", maman)));
+  await assertFails(getDoc(doc(db(maman), "users", papa)));
+  await assertFails(getDoc(doc(db(papa), "users", maman)));
+});
+
+test("La révocation administrative de workEnabled bloque toutes les opérations Pro", async () => {
+  const ref = workTask(papa, "avant-revocation");
+  await assertSucceeds(setDoc(ref, task(papa, "work")));
+  await profile(papa, false);
+  await assertFails(getDoc(ref));
+  await assertFails(getDocs(collection(db(papa), "users", papa, "workTasks")));
+  await assertFails(setDoc(workTask(papa, "apres-revocation"), task(papa, "work")));
+  await assertFails(updateDoc(ref, { status: "done", updatedBy: papa, updatedAt: serverTimestamp() }));
+  await assertFails(deleteDoc(ref));
+  // Cette révocation n'enlève pas les droits personnels ni familiaux.
+  await assertSucceeds(setDoc(privateTask(papa), task(papa, "personal")));
+  await assertSucceeds(setDoc(familyTask(), task(papa, "family")));
+});
+
+test("Les catégories Pro et personnelles ne peuvent pas être déplacées dans la mauvaise collection", async () => {
+  await assertFails(setDoc(privateTask(papa, "pro-cache"), task(papa, "work")));
+  await assertFails(setDoc(workTask(papa, "perso-cache"), task(papa, "personal")));
+  const ref = workTask(papa, "categorie");
+  await assertSucceeds(setDoc(ref, task(papa, "work")));
+  await assertFails(updateDoc(ref, { category: "personal", updatedBy: papa, updatedAt: serverTimestamp() }));
+  await assertFails(setDoc(familyTask("pro-partage"), task(papa, "work")));
+});
+
+test("Les profils, tâches personnelles et professionnelles restent interdits sans authentification", async () => {
+  await assertSucceeds(setDoc(workTask(papa, "anonyme"), task(papa, "work")));
+  await createOwnedPrivate(papa, "anonyme");
+  const anonymous = env.unauthenticatedContext().firestore();
+  await assertFails(getDoc(doc(anonymous, "users", papa)));
+  for (const name of ["tasks", "workTasks"]) {
+    const target = doc(anonymous, "users", papa, name, "anonyme");
+    await assertFails(getDoc(target));
+    await assertFails(getDocs(collection(anonymous, "users", papa, name)));
+    await assertFails(setDoc(target, task(papa, name === "tasks" ? "personal" : "work")));
+    await assertFails(deleteDoc(target));
+  }
+});
+
+test("Les tâches personnelles ne peuvent pas être créées ou supprimées par l'autre parent", async () => {
+  for (const [ownerUid, intruder] of [[papa, maman], [maman, papa]]) {
+    await createOwnedPrivate(ownerUid, "personnel");
+    await assertFails(setDoc(doc(db(intruder), "users", ownerUid, "tasks", "nouveau"), task(intruder, "personal")));
+    await assertFails(deleteDoc(doc(db(intruder), "users", ownerUid, "tasks", "personnel")));
+    await assertFails(getDocs(collection(db(intruder), "users", ownerUid, "tasks")));
+  }
+});
+
+test("La révocation de membre bloque aussi mise à jour et suppression familiales", async () => {
+  await assertSucceeds(setDoc(familyTask("revoked"), task(papa)));
+  await member(maman, false);
+  const target = doc(db(maman), "households", FAMILY, "tasks", "revoked");
+  await assertFails(getDocs(collection(db(maman), "households", FAMILY, "tasks")));
+  await assertFails(updateDoc(target, { status: "done", updatedBy: maman, updatedAt: serverTimestamp() }));
+  await assertFails(deleteDoc(target));
+});
+
+test("Une modification familiale est reçue en temps réel par l'autre compte", async () => {
+  await assertSucceeds(setDoc(familyTask("live"), task(papa)));
+  const observed = doc(db(maman), "households", FAMILY, "tasks", "live");
+  let unsubscribe = () => {};
+  let timeout;
+  const delivered = new Promise((resolve, reject) => {
+    timeout = setTimeout(() => reject(new Error("La modification n'a pas été reçue en temps réel")), 10000);
+    unsubscribe = onSnapshot(observed, snapshot => {
+      if (snapshot.exists() && snapshot.data().status === "done" && !snapshot.metadata.fromCache) resolve(snapshot.data());
+    }, reject);
+  });
+  try {
+    await assertSucceeds(updateDoc(familyTask("live"), { status: "done", updatedBy: papa, updatedAt: serverTimestamp() }));
+    const value = await delivered;
+    if (value.updatedBy !== papa) throw new Error("Auteur de la modification incorrect");
+  } finally { clearTimeout(timeout); unsubscribe(); }
 });

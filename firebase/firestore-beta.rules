@@ -23,6 +23,14 @@ service cloud.firestore {
         && get(memberPath(hid, request.auth.uid)).data.active == true;
     }
 
+    // Attribution administrative dans le projet de TEST. Un profil affiché
+    // comme « Papa » n'accorde jamais ce droit : seul l'UID autorisé compte.
+    function workOwner(uid) {
+      return owner(uid)
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.workEnabled == true;
+    }
+
     function allowedTask(category) {
       let d = request.resource.data;
       return d.keys().hasAll([
@@ -68,6 +76,13 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    // Le client peut connaître ses propres droits mais jamais les attribuer,
+    // ni énumérer les profils. Création/modification via Console ou Admin SDK.
+    match /users/{uid} {
+      allow get: if owner(uid);
+      allow list, create, update, delete: if false;
+    }
+
     match /households/{hid}/tasks/{taskId} {
       allow get, list: if activeMember(hid);
       allow create: if activeMember(hid) && validCreate(['family']);
@@ -77,9 +92,18 @@ service cloud.firestore {
 
     match /users/{uid}/tasks/{taskId} {
       allow get, list: if owner(uid);
-      allow create: if owner(uid) && validCreate(['personal', 'work']);
-      allow update: if owner(uid) && validUpdate(['personal', 'work']);
+      allow create: if owner(uid) && validCreate(['personal']);
+      allow update: if owner(uid) && validUpdate(['personal']);
       allow delete: if owner(uid);
+    }
+
+    // Espace professionnel séparé des tâches personnelles. La révocation du
+    // droit interdit aussi lecture, requêtes et suppression des tâches Pro.
+    match /users/{uid}/workTasks/{taskId} {
+      allow get, list: if workOwner(uid);
+      allow create: if workOwner(uid) && validCreate(['work']);
+      allow update: if workOwner(uid) && validUpdate(['work']);
+      allow delete: if workOwner(uid);
     }
 
     match /{document=**} {

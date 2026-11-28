@@ -1,214 +1,95 @@
-/* Bêta autonome. Ne touche pas à app.js, au budget ni aux données de production.
-   Projet Firebase de TEST exclusivement, à configurer manuellement. */
-import { initializeApp, deleteApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { getFirestore, doc, collection, getDoc, onSnapshot, addDoc, updateDoc, deleteDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
-const $ = selector => document.querySelector(selector);
-const status = (message, error = false) => {
-  $("#status").textContent = message;
-  $("#status").classList.toggle("error", error);
-};
-let firebaseApp = null;
-let auth = null;
-let db = null;
-let householdId = "";
-let uid = "";
-let selected = "personal";
-let allowedFamily = false;
-let stopTasks = null;
-let stopAuth = null;
-let currentTasks = [];
-
-function stopWatch() {
-  if (stopTasks) { stopTasks(); stopTasks = null }
-  currentTasks = [];
-  $("#tasks").replaceChildren();
+/* Independent test backend; no import of the production application or local demo data. */
+import {validateConfig,validateTask,collectionPath,filteredTasks} from './model.js';
+const $=s=>document.querySelector(s);
+const status=(message,error=false)=>{$('#status').textContent=message;$('#status').classList.toggle('error',error);};
+let sdk,app,auth,db,household='',uid='',area='personal',filter='all';
+let grants={family:false,work:false},tasks=[],epoch=0,watchEpoch=0,stops=[],stopTasks=null,stopAuth=null,serverReady=false,loadingConfig=false;
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
+const fail=err=>status(err?.code==='permission-denied'?'Accès refusé par les règles du projet de test.':err?.code?.startsWith('auth/')?'Connexion impossible. Vérifiez le compte de test et le mot de passe.':err?.message||'Connexion au projet de test interrompue.',true);
+function clearTasks(){watchEpoch++;if(stopTasks)stopTasks();stopTasks=null;tasks=[];serverReady=false;$('#tasks').replaceChildren();$('#taskCounts').textContent='';$('#taskForm').hidden=true;$('#newTask').setAttribute('aria-expanded','false');$('#newTask').disabled=true;}
+function clearSession(){epoch++;stops.forEach(stop=>stop());stops=[];clearTasks();uid='';grants={family:false,work:false};$('#taskPanel').hidden=true;$('#signed').hidden=true;$('#loginForm').hidden=false;$('#password').value='';$('#work').hidden=true;}
+const collectionRef=()=>sdk.collection(db,...collectionPath(uid,household,area,grants));
+function controls(){
+  $('#family').disabled=!grants.family;$('#work').hidden=!grants.work;
+  for(const id of ['family','personal','work']) $('#'+id).setAttribute('aria-pressed',String(area===id));
+  document.querySelectorAll('[data-filter]').forEach(el=>el.setAttribute('aria-pressed',String(filter===el.dataset.filter)));
+  $('#accessInfo').textContent=area==='family'?'Priorités du foyer de test.':area==='work'?'Espace Pro : accès accordé à ce compte par l’administrateur.':'Priorités personnelles du compte connecté.';
+  $('#newTask').disabled=!serverReady||!navigator.onLine;
 }
-function hidePrivate() {
-  uid = "";
-  allowedFamily = false;
-  stopWatch();
-  $("#taskPanel").hidden = true;
-  $("#signed").hidden = true;
-  $("#loginForm").hidden = false;
-}
-function permissionError(err) {
-  const code = err?.code || "";
-  status(code === "permission-denied"
-    ? "Accès refusé : vérifie l'identité, l'appartenance au foyer et les règles de test."
-    : "Erreur Firebase : " + code, true);
-}
-function taskCollection() {
-  if (!uid) throw new Error("Non connecté");
-  if (selected === "family") {
-    if (!allowedFamily) throw new Error("Accès au foyer non autorisé");
-    return collection(db, "households", householdId, "tasks");
+function render(){
+  const container=$('#tasks');container.replaceChildren();controls();
+  const active=tasks.filter(t=>t.status!=='done');
+  $('#taskCounts').textContent=active.length+' en attente · '+active.filter(t=>t.priority==='high').length+' urgentes · '+(tasks.length-active.length)+' terminées';
+  const shown=filteredTasks(tasks,filter,today());
+  if(!shown.length){const p=document.createElement('p');p.textContent=serverReady?'Aucune priorité pour ce filtre.':'Vérification des accès auprès du serveur…';container.append(p);}
+  for(const task of shown){
+    const row=document.createElement('div');row.className='item'+(task.status==='done'?' done':'');
+    const check=document.createElement('input');check.type='checkbox';check.checked=task.status==='done';check.disabled=!serverReady||!navigator.onLine;
+    check.setAttribute('aria-label',(check.checked?'Réouvrir : ':'Terminer : ')+task.title);
+    const body=document.createElement('div');body.className='body';const title=document.createElement('strong');title.textContent=task.title;
+    const meta=document.createElement('small');meta.textContent=[task.priority==='high'?'Urgente':'Normale',task.dueDate||'Sans échéance',task.notes].filter(Boolean).join(' · ');body.append(title,meta);
+    const remove=document.createElement('button');remove.type='button';remove.textContent='Supprimer';remove.setAttribute('aria-label','Supprimer : '+task.title);remove.disabled=!serverReady||!navigator.onLine;
+    const ref=sdk.doc(collectionRef(),task.id),session=epoch,author=uid;
+    check.addEventListener('change',async()=>{check.disabled=true;try{await sdk.updateDoc(ref,{status:check.checked?'done':'open',updatedBy:author,updatedAt:sdk.serverTimestamp()});}catch(err){if(session===epoch){check.checked=!check.checked;fail(err);}}finally{if(session===epoch)check.disabled=!serverReady;}});
+    remove.addEventListener('click',async()=>{if(!confirm('Supprimer cette priorité de test ?'))return;remove.disabled=true;try{await sdk.deleteDoc(ref);}catch(err){if(session===epoch){fail(err);remove.disabled=false;}}});
+    row.append(check,body,remove);container.append(row);
   }
-  return collection(db, "users", uid, "tasks");
 }
-function escapeDate(value) {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
-  return value.slice(8) + "." + value.slice(5, 7) + "." + value.slice(0, 4);
+function watch(){
+  clearTasks();controls();if(!uid)return;
+  const session=epoch,subscription=watchEpoch;
+  try{stopTasks=sdk.onSnapshot(collectionRef(),{includeMetadataChanges:true},snap=>{
+    if(session!==epoch||subscription!==watchEpoch)return;
+    // Do not expose cached private records before server authorization.
+    if(snap.metadata.fromCache){serverReady=false;tasks=[];render();status('Connexion au serveur requise pour afficher les priorités.');return;}
+    serverReady=true;tasks=snap.docs.map(d=>({...d.data(),id:d.id}));render();status('Synchronisé avec le projet de test.');
+  },err=>{if(session!==epoch||subscription!==watchEpoch)return;clearTasks();render();fail(err);});}catch(err){fail(err);}
 }
-function renderTasks() {
-  const container = $("#tasks");
-  container.replaceChildren();
-  if (!currentTasks.length) {
-    const p = document.createElement("p"); p.className = "hint";
-    p.textContent = "Aucune tâche de test dans cet espace.";
-    container.append(p); return;
-  }
-  const list = [...currentTasks].sort((a,b) =>
-    Number(a.status === "done") - Number(b.status === "done") ||
-    Number(b.priority === "high") - Number(a.priority === "high") ||
-    (a.dueDate || "9999-12-31").localeCompare(b.dueDate || "9999-12-31"));
-  list.forEach(t => {
-    const line = document.createElement("div"); line.className = "item";
-    line.classList.toggle("done", t.status === "done");
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox"; checkbox.checked = t.status === "done";
-    checkbox.setAttribute("aria-label", "Terminer : " + t.title);
-    const body = document.createElement("div"); body.className = "body";
-    const title = document.createElement("strong"); title.textContent = t.title;
-    const meta = document.createElement("small");
-    meta.textContent = [t.priority === "high" ? "Priorité haute" : "Priorité normale", escapeDate(t.dueDate), t.notes].filter(Boolean).join(" · ");
-    body.append(title, meta);
-    const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Supprimer";
-    remove.setAttribute("aria-label", "Supprimer : " + t.title);
-    checkbox.addEventListener("change", async () => {
-      checkbox.disabled = true;
-      try {
-        await updateDoc(doc(taskCollection(), t.id), {
-          status: checkbox.checked ? "done" : "open",
-          updatedBy: uid, updatedAt: serverTimestamp()
-        });
-        status("Tâche actualisée.");
-      } catch (err) { checkbox.checked = !checkbox.checked; permissionError(err) }
-      finally { checkbox.disabled = false }
-    });
-    remove.addEventListener("click", async () => {
-      if (!confirm("Supprimer cette tâche de test ?")) return;
-      remove.disabled = true;
-      try { await deleteDoc(doc(taskCollection(), t.id)); status("Tâche supprimée.") }
-      catch (err) { permissionError(err); remove.disabled = false }
-    });
-    line.append(checkbox, body, remove); container.append(line);
-  });
+function choose(next){if(next==='family'&&!grants.family||next==='work'&&!grants.work)return;area=next;filter='all';watch();}
+function signedIn(user){
+  clearSession();if(!user){status('Connectez-vous avec un compte de test.');return;}
+  uid=user.uid;const session=epoch;area='personal';$('#profile').textContent=user.email||uid;
+  $('#signed').hidden=false;$('#loginForm').hidden=true;$('#taskPanel').hidden=false;
+  const grant=(kind,value)=>{if(session!==epoch)return;grants[kind]=value;if(area===kind&&!value){choose('personal');status('Droit retiré : cet espace est maintenant fermé.',true);}controls();};
+  stops.push(sdk.onSnapshot(sdk.doc(db,'users',uid),{includeMetadataChanges:true},snap=>grant('work',!snap.metadata.fromCache&&snap.exists()&&snap.data().workEnabled===true),()=>grant('work',false)));
+  stops.push(sdk.onSnapshot(sdk.doc(db,'households',household,'members',uid),{includeMetadataChanges:true},snap=>grant('family',!snap.metadata.fromCache&&snap.exists()&&snap.data().active===true),()=>grant('family',false)));
+  watch();
 }
-function watchTasks() {
-  stopWatch();
-  if (!uid || (selected === "family" && !allowedFamily)) {
-    status("Espace familial non autorisé.", true); return;
-  }
-  stopTasks = onSnapshot(taskCollection(), snap => {
-    currentTasks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    renderTasks();
-    if (!snap.metadata.fromCache) status("Données synchronisées avec le projet Firebase de test.");
-    else status("Données en cache, connexion au serveur en attente.");
-  }, permissionError);
-}
-function choose(next) {
-  selected = next;
-  $("#personal").setAttribute("aria-pressed", String(next === "personal"));
-  $("#family").setAttribute("aria-pressed", String(next === "family"));
-  $("#family").disabled = !allowedFamily;
-  $("#accessInfo").textContent = next === "family"
-    ? "Espace du foyer de test : partagé uniquement avec ses membres."
-    : "Espace privé du compte connecté. Les autres membres ne peuvent pas le consulter.";
-  watchTasks();
-}
-
-async function signedIn(user) {
-  hidePrivate();
-  if (!user) { status("Connecte-toi avec un compte de test."); return }
-  uid = user.uid;
-  $("#profile").textContent = "Compte de test : " + (user.email || uid);
-  $("#signed").hidden = false;
-  $("#loginForm").hidden = true;
-  $("#taskPanel").hidden = false;
-  try {
-    const membership = await getDoc(doc(db, "households", householdId, "members", uid));
-    allowedFamily = membership.exists() && membership.data().active === true;
-  } catch (_) { allowedFamily = false }
-  $("#family").disabled = !allowedFamily;
-  if (!allowedFamily) status("Compte privé actif. Accès familial non activé pour ce foyer de test.");
-  choose(allowedFamily ? "family" : "personal");
-}
-
-$("#configForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  if (firebaseApp) { status("Projet de test chargé. Recharge la page pour changer de projet.", true); return }
-  let config;
-  try { config = JSON.parse($("#config").value.trim()) }
-  catch (_) { status("Le JSON Firebase est invalide.", true); return }
-  const household = $("#household").value.trim();
-  if (!/^[a-zA-Z0-9_-]{1,80}$/.test(household)) { status("Identifiant de foyer invalide.", true); return }
-  if (!config || typeof config.apiKey !== "string" ||
-      typeof config.authDomain !== "string" ||
-      typeof config.projectId !== "string" ||
-      typeof config.appId !== "string") {
-    status("Il manque un paramètre Firebase (apiKey, authDomain, projectId, appId).", true); return;
-  }
-  // Verrou explicitement destiné à protéger le projet de production actuel.
-  if (config.projectId === "courses-famille-b9169" ||
-      config.authDomain === "courses-famille-b9169.firebaseapp.com") {
-    status("Projet de production interdit : crée un projet Firebase distinct pour cette bêta.", true); return;
-  }
-  householdId = household;
-  try {
-    firebaseApp = initializeApp(config, "famille-beta");
-    auth = getAuth(firebaseApp);
-    db = getFirestore(firebaseApp);
-    $("#configForm").querySelectorAll("input,textarea,button").forEach(el => el.disabled = true);
-    $("#authPanel").hidden = false;
-    stopAuth = onAuthStateChanged(auth, user => signedIn(user).catch(permissionError), permissionError);
-    status("Projet Firebase de test chargé. Connecte-toi.");
-  } catch (err) {
-    firebaseApp = null; auth = null; db = null;
-    permissionError(err);
-  }
+$('#configForm').addEventListener('submit',async event=>{
+  event.preventDefault();if(app||loadingConfig)return;
+  let checked;try{checked=validateConfig(JSON.parse($('#config').value),$('#household').value.trim());}catch(err){fail(err instanceof SyntaxError?new Error('Configuration JSON invalide : vérifiez les guillemets et les virgules.'):err);return;}
+  loadingConfig=true;const button=event.target.querySelector('button[type=submit]');button.disabled=true;status('Chargement du projet de test…');
+  try{
+    const parts=await Promise.all([import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js')]);
+    sdk=Object.assign({},...parts);app=sdk.initializeApp(checked.config,'famille-secure-beta');auth=sdk.getAuth(app);
+    await sdk.setPersistence(auth,sdk.browserSessionPersistence);
+    db=sdk.initializeFirestore(app,{localCache:sdk.memoryLocalCache()});household=checked.household;
+    event.target.querySelectorAll('input,textarea,button').forEach(el=>el.disabled=true);
+    $('#authPanel').hidden=false;stopAuth=sdk.onAuthStateChanged(auth,signedIn,fail);
+  }catch(err){if(app)await sdk.deleteApp(app).catch(()=>{});app=null;auth=null;db=null;button.disabled=false;fail(err);}finally{loadingConfig=false;}
 });
-
-$("#loginForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  const button = event.target.querySelector("button[type=submit]"); button.disabled = true;
-  try {
-    await signInWithEmailAndPassword(auth, $("#email").value.trim(), $("#password").value);
-    $("#password").value = "";
-  } catch (err) { permissionError(err) }
-  finally { button.disabled = false }
+$('#loginForm').addEventListener('submit',async event=>{
+  event.preventDefault();const button=event.target.querySelector('button[type=submit]');button.disabled=true;
+  try{await sdk.signInWithEmailAndPassword(auth,$('#email').value.trim(),$('#password').value);}catch(err){fail(err);}finally{$('#password').value='';button.disabled=false;}
 });
-$("#reset").addEventListener("click", async () => {
-  const email = $("#email").value.trim();
-  if (!email) { status("Indique une adresse e-mail de test.", true); return }
-  try { await sendPasswordResetEmail(auth, email); status("Si le compte existe, un e-mail de réinitialisation sera envoyé.") }
-  catch (err) { permissionError(err) }
+$('#logout').addEventListener('click',async()=>{clearSession();try{await sdk.signOut(auth);status('Déconnecté.');}catch(err){status('Vue privée fermée. Déconnexion serveur non confirmée : fermez cet onglet.',true);}});
+$('#reset').addEventListener('click',async()=>{
+  const email=$('#email').value.trim();if(!email){status('Indiquez votre adresse de test.',true);return;}
+  try{await sdk.sendPasswordResetEmail(auth,email);status('Si le compte existe, un e-mail de réinitialisation sera envoyé.');}catch(err){fail(err);}
 });
-$("#logout").addEventListener("click", async () => {
-  try { await signOut(auth) } catch (err) { permissionError(err) }
+for(const id of ['family','personal','work'])$('#'+id).addEventListener('click',()=>choose(id));
+document.querySelectorAll('[data-filter]').forEach(button=>button.addEventListener('click',()=>{filter=button.dataset.filter;render();}));
+$('#newTask').addEventListener('click',()=>{if(!serverReady)return;$('#taskForm').hidden=false;$('#newTask').setAttribute('aria-expanded','true');$('#taskTitle').focus();});
+$('#cancelTask').addEventListener('click',()=>{$('#taskForm').hidden=true;$('#newTask').setAttribute('aria-expanded','false');$('#newTask').focus();});
+$('#taskForm').addEventListener('submit',async event=>{
+  event.preventDefault();if(!uid||!serverReady||!navigator.onLine)return;
+  const button=$('#addTask');const session=epoch,subscription=watchEpoch;
+  try{const data=validateTask($('#taskTitle').value,$('#taskNotes').value,$('#dueDate').value);button.disabled=true;
+    await sdk.addDoc(collectionRef(),{...data,category:area==='family'?'family':area==='work'?'work':'personal',priority:$('#priority').value==='high'?'high':'normal',status:'open',createdBy:uid,updatedBy:uid,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
+    if(session===epoch&&subscription===watchEpoch){event.target.reset();event.target.hidden=true;$('#newTask').setAttribute('aria-expanded','false');status('Priorité enregistrée dans le projet de test.');}
+  }catch(err){if(session===epoch)fail(err);}finally{button.disabled=false;}
 });
-$("#personal").addEventListener("click", () => choose("personal"));
-$("#family").addEventListener("click", () => { if (allowedFamily) choose("family") });
-
-$("#taskForm").addEventListener("submit", async event => {
-  event.preventDefault();
-  if (!uid || (selected === "family" && !allowedFamily)) return;
-  const title = $("#taskTitle").value.trim();
-  if (!title || title.length > 180) { status("Indique un titre valide.", true); return }
-  const btn = $("#addTask"); btn.disabled = true;
-  try {
-    await addDoc(taskCollection(), {
-      title, notes: $("#taskNotes").value.trim(),
-      category: selected === "family" ? "family" : "personal",
-      priority: $("#priority").value === "high" ? "high" : "normal",
-      status: "open", dueDate: $("#dueDate").value || "",
-      createdBy: uid, updatedBy: uid,
-      createdAt: serverTimestamp(), updatedAt: serverTimestamp()
-    });
-    event.target.reset();
-    status("Tâche enregistrée dans le projet de test.");
-  } catch (err) { permissionError(err) }
-  finally { btn.disabled = false }
-});
-window.addEventListener("pagehide", () => { if (stopTasks) stopTasks(); if (stopAuth) stopAuth() });
+window.addEventListener('offline',()=>{clearTasks();render();status('Hors ligne : reconnectez-vous pour consulter les priorités.',true);});
+window.addEventListener('online',()=>{if(auth?.currentUser)signedIn(auth.currentUser);});
+window.addEventListener('pagehide',()=>{clearSession();if(stopAuth)stopAuth();stopAuth=null;});
+window.addEventListener('pageshow',event=>{if(event.persisted&&auth)stopAuth=sdk.onAuthStateChanged(auth,signedIn,fail);});

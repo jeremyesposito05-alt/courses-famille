@@ -1,5 +1,9 @@
 # Bêta de synchronisation des tâches : procédure et critères
 
+## Mise à jour du 28 novembre 2026
+
+La procédure actuelle et la séparation Pro/Général sont décrites dans [COMPTES_TEST.md](../docs/COMPTES_TEST.md). Le code a été renforcé : Pro utilise maintenant `users/{uid}/workTasks`, réservé au propriétaire dont le profil administratif `workEnabled` vaut `true`. `users/{uid}/tasks` accepte uniquement Général (`personal`). Les profils ne peuvent pas s’attribuer ces droits. Les paragraphes historiques ci-dessous décrivent la première préparation ; ce nouveau contrat les remplace pour les tâches professionnelles.
+
 Date : 27 novembre 2026. Cette bêta est isolée dans /beta. Elle n'est pas intégrée à l'application familiale existante ni déployée.
 
 ## Ce qui est implémenté

@@ -4,14 +4,19 @@ on:
   push:
     branches:
       - develop/refonte-famille-hub-ia
+      - preview/refonte-iphone
     paths:
       - "firebase/firestore-beta.rules"
       - "security-tests/**"
+      - "beta/**"
+      - "tests/beta-model.test.mjs"
       - ".github/workflows/firestore-beta-tests.yml"
   pull_request:
     paths:
       - "firebase/firestore-beta.rules"
       - "security-tests/**"
+      - "beta/**"
+      - "tests/beta-model.test.mjs"
       - ".github/workflows/firestore-beta-tests.yml"
   workflow_dispatch:
 
@@ -39,3 +44,5 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Exécuter les tests dans l'émulateur Firestore
         run: npm run test:rules
+      - name: Vérifier la validation des comptes et priorités
+        run: node --test ../tests/beta-model.test.mjs
