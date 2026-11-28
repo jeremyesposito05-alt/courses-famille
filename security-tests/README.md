@@ -4,7 +4,7 @@ Ce dossier ne communique pas avec votre projet Firebase de production. Il utilis
 
 ## Lancement
 
-Pré-requis : Node.js 22 et Java 21.
+Pré-requis : Node.js 24.12 ou ultérieur et Java 21.
 
 ```bash
 cd security-tests
