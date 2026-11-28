@@ -27,7 +27,9 @@ La page écoute les droits en temps réel. À leur révocation, elle ferme l’e
 
 - Validation locale : `node --test --test-isolation=none tests/beta-model.test.mjs` — 4 tests réussis le 28 novembre 2026.
 - Formulaire de configuration : refus de l’identifiant de production vérifié dans le navigateur, sans chargement Firebase ; aucun débordement à 390 px.
-- Règles : 21 scénarios dans `security-tests/tests/firestore.rules.test.mjs`, dont synchronisation entre comptes, interdictions croisées, révocation, profils et catégories. Résultat d’exécution à vérifier dans GitHub Actions.
+- Règles : 21 scénarios réussis dans l'émulateur le 28 novembre 2026, dont synchronisation entre comptes, interdictions croisées, révocation, profils et catégories. Les 4 tests de validation ont également réussi dans [GitHub Actions](https://github.com/jeremyesposito05-alt/courses-famille/actions/runs/46192531682), sur le commit `c2b2990`.
 - La synchronisation entre deux iPhone et l’authentification distante ne sont pas encore validées.
+
+L'écran de configuration est publié dans l'aperçu privé indépendant : [ouvrir la bêta](https://courses-famille-apercu-20261127.cabs-9998.chatgpt.site/beta/). Le projet Firebase de test reste à créer après connexion Google ; aucun compte distant n'est encore activé.
 
 Références de conception : [persistance de session Firebase](https://firebase.google.com/docs/auth/web/auth-state-persistence) et [tests des règles dans l’émulateur](https://firebase.google.com/docs/firestore/security/test-rules-emulator).

@@ -29,7 +29,7 @@ Le script démarre Firestore Emulator, charge les règles `../firebase/firestore
 
 `.github/workflows/firestore-beta-tests.yml` exécute ces tests lors de modifications pertinentes sur la branche de développement et sur les pull requests.
 
-Le fichier de workflow a été ajouté à GitHub, mais la réussite d'une exécution GitHub Actions reste à vérifier. La suite de tests n'a pas été exécutée sur un émulateur dans cette session.
+Les 21 scénarios Firestore ont réussi dans l'émulateur sur GitHub le 28 novembre 2026, ainsi que les 4 tests de validation de la bêta : [exécution vérifiée](https://github.com/jeremyesposito05-alt/courses-famille/actions/runs/46192531682), commit `c2b2990`. Cela ne valide pas encore le déploiement des règles ni la connexion à un projet Firebase distant.
 
 ## Conditions avant migration réelle
 
