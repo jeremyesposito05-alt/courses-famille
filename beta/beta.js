@@ -1,16 +1,27 @@
 /* Independent test backend; no import of the production application or local demo data. */
 import {validateConfig,validateTask,collectionPath,filteredTasks} from './model.js';
+import {testConfig,testHousehold} from './config.js';
 const $=s=>document.querySelector(s);
 const status=(message,error=false)=>{$('#status').textContent=message;$('#status').classList.toggle('error',error);};
 let sdk,app,auth,db,household='',uid='',area='personal',filter='all';
 let grants={family:false,work:false},tasks=[],epoch=0,watchEpoch=0,stops=[],stopTasks=null,stopAuth=null,serverReady=false,loadingConfig=false;
+let authMode='login',authBusy=false;
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
-const fail=err=>status(err?.code==='permission-denied'?'Accès refusé par les règles du projet de test.':err?.code?.startsWith('auth/')?'Connexion impossible. Vérifiez le compte de test et le mot de passe.':err?.message||'Connexion au projet de test interrompue.',true);
+const authErrors={
+  'auth/weak-password':'Choisis un mot de passe de 8 caractères minimum.',
+  'auth/email-already-in-use':'Cette adresse possède déjà un compte. Utilise « J’ai un compte ».',
+  'auth/invalid-email':'Indique une adresse e-mail valide.',
+  'auth/operation-not-allowed':'La connexion par e-mail n’est pas encore activée pour cet essai.',
+  'auth/too-many-requests':'Trop de tentatives. Patiente quelques minutes avant de réessayer.',
+  'auth/network-request-failed':'Connexion interrompue. Vérifie ta connexion Internet puis réessaie.'
+};
+const fail=err=>status(authErrors[err?.code]||(err?.code==='permission-denied'?'Accès refusé par les règles du projet de test.':err?.code?.startsWith('auth/')?'Connexion impossible. Vérifie le compte de test et le mot de passe.':err?.message||'Connexion au projet de test interrompue.'),true);
 function clearTasks(){watchEpoch++;if(stopTasks)stopTasks();stopTasks=null;tasks=[];serverReady=false;$('#tasks').replaceChildren();$('#taskCounts').textContent='';$('#taskForm').hidden=true;$('#newTask').setAttribute('aria-expanded','false');$('#newTask').disabled=true;}
-function clearSession(){epoch++;stops.forEach(stop=>stop());stops=[];clearTasks();uid='';grants={family:false,work:false};$('#taskPanel').hidden=true;$('#signed').hidden=true;$('#loginForm').hidden=false;$('#password').value='';$('#work').hidden=true;}
+function clearSession(){epoch++;stops.forEach(stop=>stop());stops=[];clearTasks();uid='';grants={family:false,work:false};$('#taskPanel').hidden=true;$('#signed').hidden=true;$('#profile').textContent='';$('#loginForm').hidden=false;$('#authModes').hidden=false;$('#password').value='';$('#confirmPassword').value='';$('#work').hidden=true;$('#membershipInfo').hidden=true;}
 const collectionRef=()=>sdk.collection(db,...collectionPath(uid,household,area,grants));
 function controls(){
   $('#family').disabled=!grants.family;$('#work').hidden=!grants.work;
+  $('#membershipInfo').hidden=!uid||grants.family;
   for(const id of ['family','personal','work']) $('#'+id).setAttribute('aria-pressed',String(area===id));
   document.querySelectorAll('[data-filter]').forEach(el=>el.setAttribute('aria-pressed',String(filter===el.dataset.filter)));
   $('#accessInfo').textContent=area==='family'?'Priorités du foyer de test.':area==='work'?'Espace Pro : accès accordé à ce compte par l’administrateur.':'Priorités personnelles du compte connecté.';
@@ -49,33 +60,66 @@ function choose(next){if(next==='family'&&!grants.family||next==='work'&&!grants
 function signedIn(user){
   clearSession();if(!user){status('Connectez-vous avec un compte de test.');return;}
   uid=user.uid;const session=epoch;area='personal';$('#profile').textContent=user.email||uid;
-  $('#signed').hidden=false;$('#loginForm').hidden=true;$('#taskPanel').hidden=false;
+  $('#signed').hidden=false;$('#loginForm').hidden=true;$('#authModes').hidden=true;$('#taskPanel').hidden=false;
+  $('#authHint').textContent='Chaque espace est lié à ton compte de test.';
   const grant=(kind,value)=>{if(session!==epoch)return;grants[kind]=value;if(area===kind&&!value){choose('personal');status('Droit retiré : cet espace est maintenant fermé.',true);}controls();};
   stops.push(sdk.onSnapshot(sdk.doc(db,'users',uid),{includeMetadataChanges:true},snap=>grant('work',!snap.metadata.fromCache&&snap.exists()&&snap.data().workEnabled===true),()=>grant('work',false)));
   stops.push(sdk.onSnapshot(sdk.doc(db,'households',household,'members',uid),{includeMetadataChanges:true},snap=>grant('family',!snap.metadata.fromCache&&snap.exists()&&snap.data().active===true),()=>grant('family',false)));
   watch();
 }
-$('#configForm').addEventListener('submit',async event=>{
-  event.preventDefault();if(app||loadingConfig)return;
-  let checked;try{checked=validateConfig(JSON.parse($('#config').value),$('#household').value.trim());}catch(err){fail(err instanceof SyntaxError?new Error('Configuration JSON invalide : vérifiez les guillemets et les virgules.'):err);return;}
-  loadingConfig=true;const button=event.target.querySelector('button[type=submit]');button.disabled=true;status('Chargement du projet de test…');
+async function loadTestProject(){
+  if(app||loadingConfig)return;
+  let checked;
+  try{
+    // Validate before importing Firebase or making any network connection.
+    checked=validateConfig(testConfig,testHousehold);
+    if(checked.config.projectId!=='courses-famille-beta')throw new Error('Projet de test inattendu. Connexion annulée.');
+  }catch(err){fail(err);return;}
+  loadingConfig=true;$('#retryConnection').hidden=true;status('Connexion au projet de test en cours…');
   try{
     const parts=await Promise.all([import('https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js'),import('https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js')]);
     sdk=Object.assign({},...parts);app=sdk.initializeApp(checked.config,'famille-secure-beta');auth=sdk.getAuth(app);
     await sdk.setPersistence(auth,sdk.browserSessionPersistence);
     db=sdk.initializeFirestore(app,{localCache:sdk.memoryLocalCache()});household=checked.household;
-    event.target.querySelectorAll('input,textarea,button').forEach(el=>el.disabled=true);
     $('#authPanel').hidden=false;stopAuth=sdk.onAuthStateChanged(auth,signedIn,fail);
-  }catch(err){if(app)await sdk.deleteApp(app).catch(()=>{});app=null;auth=null;db=null;button.disabled=false;fail(err);}finally{loadingConfig=false;}
-});
+  }catch(err){if(app)await sdk.deleteApp(app).catch(()=>{});app=null;auth=null;db=null;$('#retryConnection').hidden=false;fail(new Error('Impossible de charger la connexion. Vérifie Internet puis réessaie.'));}finally{loadingConfig=false;}
+}
+function setAuthMode(mode){
+  if(authBusy)return;
+  authMode=mode;const signup=mode==='signup';
+  $('#loginMode').setAttribute('aria-pressed',String(!signup));$('#signupMode').setAttribute('aria-pressed',String(signup));
+  $('#authHint').textContent=signup?'Crée ton compte personnel. L’accès au foyer et à Pro sera accordé séparément.':'Connecte-toi pour retrouver tes priorités personnelles.';
+  $('#submitAuth').textContent=signup?'Créer mon compte':'Se connecter';
+  $('#confirmPasswordField').hidden=!signup;$('#confirmPassword').required=signup;
+  $('#password').autocomplete=signup?'new-password':'current-password';
+  if(signup)$('#password').minLength=8;else $('#password').removeAttribute('minlength');
+  $('#password').value='';$('#confirmPassword').value='';$('#reset').hidden=signup;
+}
+function setAuthBusy(busy){
+  authBusy=busy;
+  for(const id of ['submitAuth','reset','loginMode','signupMode'])$('#'+id).disabled=busy;
+}
+$('#loginMode').addEventListener('click',()=>setAuthMode('login'));
+$('#signupMode').addEventListener('click',()=>setAuthMode('signup'));
+$('#retryConnection').addEventListener('click',loadTestProject);
 $('#loginForm').addEventListener('submit',async event=>{
-  event.preventDefault();const button=event.target.querySelector('button[type=submit]');button.disabled=true;
-  try{await sdk.signInWithEmailAndPassword(auth,$('#email').value.trim(),$('#password').value);}catch(err){fail(err);}finally{$('#password').value='';button.disabled=false;}
+  event.preventDefault();if(!auth||authBusy)return;
+  const signup=authMode==='signup',email=$('#email').value.trim(),password=$('#password').value;
+  if(signup&&password.length<8){status('Choisis un mot de passe de 8 caractères minimum.',true);return;}
+  if(signup&&password!==$('#confirmPassword').value){status('Les deux mots de passe doivent être identiques.',true);$('#confirmPassword').focus();return;}
+  setAuthBusy(true);status(signup?'Création de ton compte personnel…':'Connexion en cours…');
+  try{
+    if(signup)await sdk.createUserWithEmailAndPassword(auth,email,password);
+    else await sdk.signInWithEmailAndPassword(auth,email,password);
+    // Never create profiles or household membership from this client.
+  }catch(err){fail(err);}finally{$('#password').value='';$('#confirmPassword').value='';setAuthBusy(false);}
 });
-$('#logout').addEventListener('click',async()=>{clearSession();try{await sdk.signOut(auth);status('Déconnecté.');}catch(err){status('Vue privée fermée. Déconnexion serveur non confirmée : fermez cet onglet.',true);}});
+$('#logout').addEventListener('click',async()=>{clearSession();setAuthMode('login');try{await sdk.signOut(auth);status('Déconnecté.');}catch(err){status('Vue privée fermée. Déconnexion serveur non confirmée : fermez cet onglet.',true);}});
 $('#reset').addEventListener('click',async()=>{
-  const email=$('#email').value.trim();if(!email){status('Indiquez votre adresse de test.',true);return;}
-  try{await sdk.sendPasswordResetEmail(auth,email);status('Si le compte existe, un e-mail de réinitialisation sera envoyé.');}catch(err){fail(err);}
+  if(!auth||authBusy)return;
+  const email=$('#email').value.trim();if(!email||!$('#email').checkValidity()){status('Indique ton adresse e-mail de test.',true);return;}
+  setAuthBusy(true);
+  try{await sdk.sendPasswordResetEmail(auth,email);status('Si le compte existe, un e-mail de réinitialisation sera envoyé.');}catch(err){fail(err);}finally{setAuthBusy(false);}
 });
 for(const id of ['family','personal','work'])$('#'+id).addEventListener('click',()=>choose(id));
 document.querySelectorAll('[data-filter]').forEach(button=>button.addEventListener('click',()=>{filter=button.dataset.filter;render();}));
@@ -93,3 +137,4 @@ window.addEventListener('offline',()=>{clearTasks();render();status('Hors ligne 
 window.addEventListener('online',()=>{if(auth?.currentUser)signedIn(auth.currentUser);});
 window.addEventListener('pagehide',()=>{clearSession();if(stopAuth)stopAuth();stopAuth=null;});
 window.addEventListener('pageshow',event=>{if(event.persisted&&auth)stopAuth=sdk.onAuthStateChanged(auth,signedIn,fail);});
+loadTestProject();

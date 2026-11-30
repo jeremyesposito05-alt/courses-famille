@@ -27,31 +27,27 @@
     </section>
     <aside class="warning" role="note">
       <strong>Un essai distinct de la démonstration locale</strong>
-      <p>Cette page peut enregistrer des données dans un projet Firebase de <b>test</b> après configuration et connexion. Utilise uniquement des comptes et des données fictifs.</p>
-      <p>La confidentialité devra être vérifiée avec les règles déployées dans ce projet. Le choix Papa / Maman du Hub ne sert pas à se connecter ici.</p>
+      <p>Utilise uniquement des comptes et des priorités fictifs pour essayer cette version. Chaque personne dispose de son propre compte.</p>
+      <p>Le choix Papa / Maman du Hub ne sert pas à se connecter ici. L’accès au foyer et à l’espace Pro est accordé séparément.</p>
     </aside>
-
-    <section class="card setup-card" id="setup" aria-labelledby="setupTitle">
-      <div class="section-heading"><span class="section-icon" aria-hidden="true">＋</span><h2 id="setupTitle">Préparer le projet de test</h2></div>
-      <p class="hint">À configurer par l’administrateur avec les paramètres publics du projet distinct. Ne colle jamais de clé privée, de compte de service ou de mot de passe dans cette configuration.</p>
-      <form id="configForm">
-        <label for="config">Configuration Firebase de test (JSON)</label>
-        <textarea id="config" required rows="6" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder='{"apiKey":"…","authDomain":"…","projectId":"famille-test-…","appId":"…"}'></textarea>
-        <label for="household">Identifiant du foyer de test</label>
-        <input id="household" required placeholder="foyer-demo" maxlength="80" pattern="[a-zA-Z0-9_-]+" autocapitalize="off" autocomplete="off" spellcheck="false">
-        <div class="actions"><button class="primary" type="submit">Charger le projet de test</button></div>
-      </form>
-    </section>
 
     <section class="card auth-card" id="authPanel" hidden aria-labelledby="authTitle">
       <div class="section-heading"><span class="section-icon" aria-hidden="true">◎</span><h2 id="authTitle">Mon compte de test</h2></div>
-      <p class="hint">Chaque parent utilise son propre compte, créé au préalable par l’administrateur dans le projet Firebase de test.</p>
+      <p class="hint" id="authHint">Connecte-toi pour retrouver tes priorités personnelles.</p>
+      <div id="authModes" class="auth-modes" role="group" aria-label="Choisir la connexion ou l’inscription">
+        <button id="loginMode" type="button" aria-pressed="true">J’ai un compte</button>
+        <button id="signupMode" type="button" aria-pressed="false">Créer un compte</button>
+      </div>
       <form id="loginForm">
         <label for="email">Adresse e-mail de test</label>
         <input id="email" type="email" required autocomplete="username" autocapitalize="off" spellcheck="false" inputmode="email">
         <label for="password">Mot de passe</label>
         <input id="password" type="password" required autocomplete="current-password">
-        <div class="actions"><button class="primary" type="submit">Se connecter</button><button id="reset" type="button">Mot de passe oublié</button></div>
+        <div id="confirmPasswordField" hidden>
+          <label for="confirmPassword">Confirmer le mot de passe</label>
+          <input id="confirmPassword" type="password" autocomplete="new-password">
+        </div>
+        <div class="actions"><button class="primary" id="submitAuth" type="submit">Se connecter</button><button id="reset" type="button">Mot de passe oublié</button></div>
       </form>
       <div id="signed" hidden><p id="profile" class="profile"></p><button id="logout" type="button">Se déconnecter</button></div>
     </section>
@@ -64,6 +60,7 @@
         <button id="personal" class="personal" type="button" aria-pressed="true">Général</button>
         <button id="work" class="work" type="button" aria-pressed="false" hidden>Pro</button>
       </div>
+      <p id="membershipInfo" class="hint" hidden>Ton compte personnel est prêt. L’accès au foyer de test doit encore être accordé par l’administrateur.</p>
       <p id="accessInfo" class="access-info"></p>
       <p id="taskCounts" class="counts" aria-live="polite"></p>
       <div class="filters" role="group" aria-label="Filtrer les priorités">
@@ -89,7 +86,8 @@
 
     <section class="card status-card" aria-labelledby="statusTitle">
       <h2 id="statusTitle">État de la connexion</h2>
-      <p id="status" class="status" role="status" aria-live="polite">Projet de test non configuré. Aucune synchronisation active.</p>
+      <p id="status" class="status" role="status" aria-live="polite">Connexion au projet de test en cours…</p>
+      <button id="retryConnection" type="button" hidden>Réessayer la connexion</button>
       <p class="hint">Les priorités locales du Hub restent séparées. Cette étape n’importe aucune donnée de l’application familiale et ne connecte ni le budget ni l’assistant IA.</p>
     </section>
   </main>

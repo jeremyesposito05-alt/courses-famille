@@ -277,7 +277,7 @@ function renderHome() {
     '<details class="sk-disclosure"><summary>Alertes et agenda détaillé</summary>' + alertsHtml() + agenda.html() + '</details>' +
     '<div class="quick"><button class="btn" data-quick="add">+ Courses</button>' +
     '<button class="btn" data-quick="depense">+ Dépense</button>' +
-    '<button class="btn" data-tab="reglages">Réglages</button></div><p class="sk-preview"><a href="beta/">Comptes et synchronisation — test séparé à configurer</a></p></section>';
+    '<button class="btn" data-tab="reglages">Réglages</button></div><p class="sk-preview"><a href="beta/">Essayer les comptes et la synchronisation</a></p></section>';
 }
 
 function renderCourses() {
