@@ -31,6 +31,14 @@
       <p>Le choix Papa / Maman du Hub ne sert pas à se connecter ici. L’accès au foyer et à l’espace Pro est accordé séparément.</p>
     </aside>
 
+    <details class="warning two-phone">
+      <summary>Essayer sur deux iPhone</summary>
+      <ol>
+        <li>Ouvrez cette page dans Safari sur chaque iPhone. Si l’aperçu est bloqué avant d’arriver sur cette page, il faut d’abord un accès au site privé.</li>
+        <li>Utilisez deux comptes de bêta distincts. Une inscription ouvre l’espace Général ; l’accès Famille est accordé séparément. Ne partagez jamais vos mots de passe.</li>
+        <li>Quand Famille est accessible sur les deux iPhone, créez une priorité fictive sur le premier et cochez-la sur le second, sans actualiser. Vérifiez qu’un essai ajouté dans Général ne se voit que sur le téléphone du compte qui l’a créé.</li>
+      </ol>
+    </details>
     <section class="card auth-card" id="authPanel" hidden aria-labelledby="authTitle">
       <div class="section-heading"><span class="section-icon" aria-hidden="true">◎</span><h2 id="authTitle">Mon compte de test</h2></div>
       <p class="hint" id="authHint">Connecte-toi pour retrouver tes priorités personnelles.</p>
@@ -47,6 +55,7 @@
           <label for="confirmPassword">Confirmer le mot de passe</label>
           <input id="confirmPassword" type="password" autocomplete="new-password">
         </div>
+        <p id="authMessage" class="hint auth-message" role="status" aria-live="polite" hidden></p>
         <div class="actions"><button class="primary" id="submitAuth" type="submit">Se connecter</button><button id="reset" type="button">Mot de passe oublié</button></div>
       </form>
       <div id="signed" hidden><p id="profile" class="profile"></p><button id="logout" type="button">Se déconnecter</button></div>
@@ -60,7 +69,7 @@
         <button id="personal" class="personal" type="button" aria-pressed="true">Général</button>
         <button id="work" class="work" type="button" aria-pressed="false" hidden>Pro</button>
       </div>
-      <p id="membershipInfo" class="hint" hidden>Ton compte personnel est prêt. L’accès au foyer de test doit encore être accordé par l’administrateur.</p>
+      <p id="membershipInfo" class="hint" role="status" aria-live="polite" hidden></p>
       <p id="accessInfo" class="access-info"></p>
       <div id="categoryTools" class="category-tools" hidden><button id="categoryOptions" type="button" aria-expanded="false" aria-controls="categoryPanel">Options des catégories</button></div>
       <section id="categoryPanel" class="category-panel" hidden aria-labelledby="categoryPanelTitle">

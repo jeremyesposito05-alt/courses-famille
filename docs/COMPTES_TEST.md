@@ -52,3 +52,14 @@ La page écoute les droits et ferme l’espace concerné en cas de révocation. 
 - Le 4 décembre, les catégories ont été vérifiées entre deux sessions fictives : création par A, renommage et changement de couleur par B, remplacement par Famille, priorité privée de A conservée avec sa nouvelle étiquette et son filtre, et aucune exposition de cette priorité à B. La priorité fictive a été supprimée après l'essai. Aucune erreur JavaScript relevée. Le nouveau panneau a été inspecté sur ordinateur ; le réglage de largeur du navigateur n'ayant pas été appliqué, son affichage mobile reste à confirmer.
 
 Les prochaines étapes sont la création et le rattachement du second compte familial, puis l'essai à deux appareils. La migration des données existantes, le fonctionnement hors ligne et l'assistant IA ne sont pas inclus dans cette activation.
+
+## Recette à deux iPhone
+
+1. Ouvrir la bêta privée dans Safari sur chacun des deux appareils. Si l’accès est bloqué avant l’écran « Mon compte de test », vérifier d’abord le partage du site, qui est indépendant du compte Firebase de bêta.
+2. Se connecter avec deux comptes de test différents. Faire rattacher le second au foyer de test, sans lui donner l’espace Pro. Ne jamais partager les mots de passe ou inscrire des données réelles.
+3. Créer une priorité fictive dans Famille sur A. Elle doit apparaître sans actualiser sur B. La cocher sur B et constater le changement sur A. Renommer une catégorie d’essai sur B et observer le nouveau nom sur A.
+4. Créer un élément fictif dans Général sur chaque appareil : l’autre compte ne doit pas le voir. Vérifier que Pro est absent sur B. Tester déconnexion, rechargement et reprise après mise en veille. Nettoyer les éléments fictifs créés pour cet essai.
+
+En local, l’interface se vérifie avec `python tests/beta-browser-smoke.py` (Playwright Python et Chromium, binaire sélectionnable avec `CHROMIUM`). Le script remplace le SDK par une simulation et interdit les requêtes externes : il teste les écrans et les messages, pas l’authentification réelle ni Safari.
+
+**Avant toute bascule :** intégrer les fonctions par étapes sur un environnement indépendant, tester Courses, Repas, Agenda et Budget sur des données fictives et vérifier un retour arrière. Ne pas fusionner la branche d’aperçu dans `main`. Préparer et valider séparément la migration et ses sauvegardes. L’assistant texte/voix vient après la validation des comptes, des permissions et de la synchronisation.

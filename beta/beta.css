@@ -89,3 +89,14 @@ input[type="color"] {width:84px;padding:4px;}
   .item .body {flex-basis:calc(100% - 40px);}
   .task-actions {margin-left:34px;}
 }
+
+.two-phone summary {cursor:pointer;font-weight:800;min-height:44px;align-content:center;}
+.two-phone ol {padding-inline-start:1.25rem;margin:4px 0 0;}
+.two-phone li+li {margin-top:.55rem;}
+.auth-message {border-left:4px solid var(--navy);padding:8px 10px;background:#edf2f5;}
+.auth-message.error {border-color:#7b2b18;background:#ffebdf;color:#7b2b18;}
+.category-row button {flex:none;}
+.category-row .category-badge {min-width:0;}
+@media(max-width:375px) {
+  .actions button:not(.color-choice) {flex-basis:100%;}
+}
