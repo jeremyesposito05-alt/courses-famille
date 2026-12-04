@@ -1,11 +1,13 @@
 /* Independent test backend; no import of the production application or local demo data. */
 import {validateConfig,validateTask,collectionPath,filteredTasks} from './model.js';
 import {testConfig,testHousehold} from './config.js';
+import {CategoryManager} from './categories.js';
 const $=s=>document.querySelector(s);
 const status=(message,error=false)=>{$('#status').textContent=message;$('#status').classList.toggle('error',error);};
 let sdk,app,auth,db,household='',uid='',area='personal',filter='all';
 let grants={family:false,work:false},tasks=[],epoch=0,watchEpoch=0,stops=[],stopTasks=null,stopAuth=null,serverReady=false,loadingConfig=false;
 let authMode='login',authBusy=false;
+let catalog,editingTask=null;
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 const authErrors={
   'auth/weak-password':'Choisis un mot de passe de 8 caractères minimum.',
@@ -16,8 +18,8 @@ const authErrors={
   'auth/network-request-failed':'Connexion interrompue. Vérifie ta connexion Internet puis réessaie.'
 };
 const fail=err=>status(authErrors[err?.code]||(err?.code==='permission-denied'?'Accès refusé par les règles du projet de test.':err?.code?.startsWith('auth/')?'Connexion impossible. Vérifie le compte de test et le mot de passe.':err?.message||'Connexion au projet de test interrompue.'),true);
-function clearTasks(){watchEpoch++;if(stopTasks)stopTasks();stopTasks=null;tasks=[];serverReady=false;$('#tasks').replaceChildren();$('#taskCounts').textContent='';$('#taskForm').hidden=true;$('#newTask').setAttribute('aria-expanded','false');$('#newTask').disabled=true;}
-function clearSession(){epoch++;stops.forEach(stop=>stop());stops=[];clearTasks();uid='';grants={family:false,work:false};$('#taskPanel').hidden=true;$('#signed').hidden=true;$('#profile').textContent='';$('#loginForm').hidden=false;$('#authModes').hidden=false;$('#password').value='';$('#confirmPassword').value='';$('#work').hidden=true;$('#membershipInfo').hidden=true;}
+function clearTasks(){watchEpoch++;if(stopTasks)stopTasks();stopTasks=null;tasks=[];editingTask=null;serverReady=false;$('#tasks').replaceChildren();$('#taskCounts').textContent='';$('#taskForm').hidden=true;$('#newTask').setAttribute('aria-expanded','false');$('#newTask').disabled=true;}
+function clearSession(){epoch++;stops.forEach(stop=>stop());stops=[];catalog?.stop();clearTasks();uid='';grants={family:false,work:false};$('#taskPanel').hidden=true;$('#signed').hidden=true;$('#profile').textContent='';$('#loginForm').hidden=false;$('#authModes').hidden=false;$('#password').value='';$('#confirmPassword').value='';$('#work').hidden=true;$('#membershipInfo').hidden=true;}
 const collectionRef=()=>sdk.collection(db,...collectionPath(uid,household,area,grants));
 function controls(){
   $('#family').disabled=!grants.family;$('#work').hidden=!grants.work;
@@ -31,7 +33,7 @@ function render(){
   const container=$('#tasks');container.replaceChildren();controls();
   const active=tasks.filter(t=>t.status!=='done');
   $('#taskCounts').textContent=active.length+' en attente · '+active.filter(t=>t.priority==='high').length+' urgentes · '+(tasks.length-active.length)+' terminées';
-  const shown=filteredTasks(tasks,filter,today());
+  const shown=filteredTasks(tasks,filter,today()).filter(task=>!catalog||catalog.matches(task));
   if(!shown.length){const p=document.createElement('p');p.textContent=serverReady?'Aucune priorité pour ce filtre.':'Vérification des accès auprès du serveur…';container.append(p);}
   for(const task of shown){
     const row=document.createElement('div');row.className='item'+(task.status==='done'?' done':'');
@@ -39,11 +41,14 @@ function render(){
     check.setAttribute('aria-label',(check.checked?'Réouvrir : ':'Terminer : ')+task.title);
     const body=document.createElement('div');body.className='body';const title=document.createElement('strong');title.textContent=task.title;
     const meta=document.createElement('small');meta.textContent=[task.priority==='high'?'Urgente':'Normale',task.dueDate||'Sans échéance',task.notes].filter(Boolean).join(' · ');body.append(title,meta);
+    const label=catalog?.category(task.tag);if(label)body.append(catalog.badge(label));
+    const actions=document.createElement('div');actions.className='task-actions';
+    const edit=document.createElement('button');edit.type='button';edit.textContent='Modifier';edit.setAttribute('aria-label','Modifier : '+task.title);edit.disabled=!serverReady||!navigator.onLine;edit.addEventListener('click',()=>openTaskEditor(task));
     const remove=document.createElement('button');remove.type='button';remove.textContent='Supprimer';remove.setAttribute('aria-label','Supprimer : '+task.title);remove.disabled=!serverReady||!navigator.onLine;
     const ref=sdk.doc(collectionRef(),task.id),session=epoch,author=uid;
     check.addEventListener('change',async()=>{check.disabled=true;try{await sdk.updateDoc(ref,{status:check.checked?'done':'open',updatedBy:author,updatedAt:sdk.serverTimestamp()});}catch(err){if(session===epoch){check.checked=!check.checked;fail(err);}}finally{if(session===epoch)check.disabled=!serverReady;}});
     remove.addEventListener('click',async()=>{if(!confirm('Supprimer cette priorité de test ?'))return;remove.disabled=true;try{await sdk.deleteDoc(ref);}catch(err){if(session===epoch){fail(err);remove.disabled=false;}}});
-    row.append(check,body,remove);container.append(row);
+    actions.append(edit,remove);row.append(check,body,actions);container.append(row);
   }
 }
 function watch(){
@@ -62,7 +67,7 @@ function signedIn(user){
   uid=user.uid;const session=epoch;area='personal';$('#profile').textContent=user.email||uid;
   $('#signed').hidden=false;$('#loginForm').hidden=true;$('#authModes').hidden=true;$('#taskPanel').hidden=false;
   $('#authHint').textContent='Chaque espace est lié à ton compte de test.';
-  const grant=(kind,value)=>{if(session!==epoch)return;grants[kind]=value;if(area===kind&&!value){choose('personal');status('Droit retiré : cet espace est maintenant fermé.',true);}controls();};
+  const grant=(kind,value)=>{if(session!==epoch)return;grants[kind]=value;if(kind==='family'){if(value)catalog.start(uid);else{catalog.stop();render();}}if(area===kind&&!value){choose('personal');status('Droit retiré : cet espace est maintenant fermé.',true);}controls();};
   stops.push(sdk.onSnapshot(sdk.doc(db,'users',uid),{includeMetadataChanges:true},snap=>grant('work',!snap.metadata.fromCache&&snap.exists()&&snap.data().workEnabled===true),()=>grant('work',false)));
   stops.push(sdk.onSnapshot(sdk.doc(db,'households',household,'members',uid),{includeMetadataChanges:true},snap=>grant('family',!snap.metadata.fromCache&&snap.exists()&&snap.data().active===true),()=>grant('family',false)));
   watch();
@@ -81,6 +86,7 @@ async function loadTestProject(){
     sdk=Object.assign({},...parts);app=sdk.initializeApp(checked.config,'famille-secure-beta');auth=sdk.getAuth(app);
     await sdk.setPersistence(auth,sdk.browserSessionPersistence);
     db=sdk.initializeFirestore(app,{localCache:sdk.memoryLocalCache()});household=checked.household;
+    catalog=new CategoryManager(sdk,db,household,()=>{if(uid)render();},fail);
     $('#authPanel').hidden=false;stopAuth=sdk.onAuthStateChanged(auth,signedIn,fail);
   }catch(err){if(app)await sdk.deleteApp(app).catch(()=>{});app=null;auth=null;db=null;$('#retryConnection').hidden=false;fail(new Error('Impossible de charger la connexion. Vérifie Internet puis réessaie.'));}finally{loadingConfig=false;}
 }
@@ -123,17 +129,27 @@ $('#reset').addEventListener('click',async()=>{
 });
 for(const id of ['family','personal','work'])$('#'+id).addEventListener('click',()=>choose(id));
 document.querySelectorAll('[data-filter]').forEach(button=>button.addEventListener('click',()=>{filter=button.dataset.filter;render();}));
-$('#newTask').addEventListener('click',()=>{if(!serverReady)return;$('#taskForm').hidden=false;$('#newTask').setAttribute('aria-expanded','true');$('#taskTitle').focus();});
-$('#cancelTask').addEventListener('click',()=>{$('#taskForm').hidden=true;$('#newTask').setAttribute('aria-expanded','false');$('#newTask').focus();});
+function openTaskEditor(task=null){
+  if(!serverReady)return;editingTask=task;$('#taskForm').reset();
+  $('#taskTitle').value=task?.title||'';$('#taskNotes').value=task?.notes||'';$('#dueDate').value=task?.dueDate||'';$('#priority').value=task?.priority||'normal';
+  $('#taskCategory').value=catalog?.category(task?.tag)?.id||'';
+  $('#addTask').textContent=task?'Enregistrer les modifications':'Enregistrer';
+  $('#taskForm').hidden=false;$('#newTask').setAttribute('aria-expanded','true');$('#taskTitle').focus();
+}
+$('#newTask').addEventListener('click',()=>openTaskEditor());
+$('#cancelTask').addEventListener('click',()=>{editingTask=null;$('#taskForm').hidden=true;$('#newTask').setAttribute('aria-expanded','false');$('#newTask').focus();});
 $('#taskForm').addEventListener('submit',async event=>{
   event.preventDefault();if(!uid||!serverReady||!navigator.onLine)return;
   const button=$('#addTask');const session=epoch,subscription=watchEpoch;
   try{const data=validateTask($('#taskTitle').value,$('#taskNotes').value,$('#dueDate').value);button.disabled=true;
-    await sdk.addDoc(collectionRef(),{...data,category:area==='family'?'family':area==='work'?'work':'personal',priority:$('#priority').value==='high'?'high':'normal',status:'open',createdBy:uid,updatedBy:uid,createdAt:sdk.serverTimestamp(),updatedAt:sdk.serverTimestamp()});
-    if(session===epoch&&subscription===watchEpoch){event.target.reset();event.target.hidden=true;$('#newTask').setAttribute('aria-expanded','false');status('Priorité enregistrée dans le projet de test.');}
+    const tag=editingTask&&!catalog?.ready?editingTask.tag||null:catalog?.taskTag()||null;
+    const values={...data,tag,priority:$('#priority').value==='high'?'high':'normal',updatedBy:uid,updatedAt:sdk.serverTimestamp()};
+    if(editingTask)await sdk.updateDoc(sdk.doc(collectionRef(),editingTask.id),values);
+    else await sdk.addDoc(collectionRef(),{...values,category:area==='family'?'family':area==='work'?'work':'personal',status:'open',createdBy:uid,createdAt:sdk.serverTimestamp()});
+    if(session===epoch&&subscription===watchEpoch){editingTask=null;event.target.reset();event.target.hidden=true;$('#newTask').setAttribute('aria-expanded','false');status('Priorité enregistrée dans le projet de test.');}
   }catch(err){if(session===epoch)fail(err);}finally{button.disabled=false;}
 });
-window.addEventListener('offline',()=>{clearTasks();render();status('Hors ligne : reconnectez-vous pour consulter les priorités.',true);});
+window.addEventListener('offline',()=>{catalog?.stop();clearTasks();render();status('Hors ligne : reconnectez-vous pour consulter les priorités.',true);});
 window.addEventListener('online',()=>{if(auth?.currentUser)signedIn(auth.currentUser);});
 window.addEventListener('pagehide',()=>{clearSession();if(stopAuth)stopAuth();stopAuth=null;});
 window.addEventListener('pageshow',event=>{if(event.persisted&&auth)stopAuth=sdk.onAuthStateChanged(auth,signedIn,fail);});

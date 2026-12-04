@@ -70,10 +70,22 @@ button.primary {background:var(--navy);color:#fff;}
 .status-card p {color:#eef5fb;}
 .status {font-weight:750;overflow-wrap:anywhere;}
 .status.error {background:#ffebdf;color:#7b2b18;padding:10px 12px;border-radius:8px;}
+.category-tools {margin:16px 0;}
+.category-panel {border:2px solid var(--ink);border-radius:12px;padding:14px;background:#edf5f3;margin:18px 0;}
+.category-panel h3,.category-panel h4 {margin:8px 0;font-size:1.05rem;}
+.category-row {display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0;}
+.category-badge {display:inline-block;max-width:100%;border:2px solid var(--ink);border-radius:7px 10px 6px 9px;padding:4px 9px;font-size:.875rem;font-weight:750;overflow-wrap:anywhere;}
+.item .category-badge {margin:7px 0 2px;}
+.color-choices {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;}
+.color-choice {width:44px;height:44px;border-radius:50%;}
+input[type="color"] {width:84px;padding:4px;}
+.replacement-area {border-top:2px solid #24374540;margin-top:24px;padding-top:4px;}
+.task-actions {display:flex;gap:6px;flex-wrap:wrap;}
+.filters {flex-wrap:wrap;overflow-x:visible;}
 @media(max-width:420px) {
   .card {padding:16px;}
   .cols {grid-template-columns:1fr;gap:0;}
   .item {flex-wrap:wrap;}
   .item .body {flex-basis:calc(100% - 40px);}
-  .item button {margin-left:34px;}
+  .task-actions {margin-left:34px;}
 }

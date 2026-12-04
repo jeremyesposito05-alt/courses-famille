@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {validateConfig,validateTask,collectionPath,filteredTasks} from '../beta/model.js';
+import {validateCategory,resolveCategory,categoryTextColor} from '../beta/category-model.js';
 const config={apiKey:'AIza'+'x'.repeat(35),projectId:'famille-test-2026',authDomain:'famille-test-2026.firebaseapp.com',appId:'1:123456789:web:abcd1234'};
 test('only a consistent test project configuration is accepted',()=>{
  assert.deepEqual(validateConfig(config,'foyer-demo'),{config,household:'foyer-demo'});
@@ -28,4 +29,19 @@ test('filters distinguish today, urgent, completed and all priorities',()=>{
  assert.deepEqual(filteredTasks(tasks,'today','2026-11-28').map(t=>t.id),[1]);
  assert.deepEqual(filteredTasks(tasks,'urgent','2026-11-28').map(t=>t.id),[1]);
  assert.deepEqual(filteredTasks(tasks,'done','2026-11-28').map(t=>t.id),[2]);
+});
+test('shared category replacement follows renames and chains without changing task privacy',()=>{
+ const categories=[{id:'a',name:'Ancien',replacedBy:'b'},{id:'b',name:'Intermédiaire',replacedBy:'c'},{id:'c',name:'Factures',color:'#f47d55',replacedBy:''}];
+ const task={category:'work',tag:{household:'foyer-demo',id:'a'}};
+ assert.equal(resolveCategory(categories,task.tag.id).name,'Factures');
+ categories[2].name='Administration';assert.equal(resolveCategory(categories,'a').name,'Administration');
+ assert.equal(task.category,'work');assert.equal(task.tag.id,'a');
+ assert.equal(resolveCategory(categories,'missing'),null);
+ assert.equal(resolveCategory([{id:'a',replacedBy:'b'},{id:'b',replacedBy:'a'}],'a'),null);
+});
+test('category input rejects oversized names and non-color CSS',()=>{
+ assert.deepEqual(validateCategory(' Lana ','#B68BE2'),{name:'Lana',color:'#b68be2'});
+ for(const name of ['', ' ', 'x'.repeat(41)])assert.throws(()=>validateCategory(name,'#32bba4'));
+ for(const color of ['red','url(https://example.com)','var(--color)','#fff'])assert.throws(()=>validateCategory('Test',color));
+ assert.equal(categoryTextColor('#ffffff'),'#000000');assert.equal(categoryTextColor('#000000'),'#ffffff');
 });

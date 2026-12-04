@@ -11,7 +11,7 @@ for (const name of files.filter(n=>/\.(html|js)$/.test(n))) {
 if (!fs.readFileSync(path.join(root,'index.html'),'utf8').includes("connect-src 'self'")) throw new Error('Missing preview network isolation');
 fs.mkdirSync(target,{recursive:true});
 for(const name of files) fs.copyFileSync(path.join(root,name),path.join(target,name));
-const betaFiles=['index.html','beta.css','beta.js','model.js','config.js'];
+const betaFiles=['index.html','beta.css','beta.js','model.js','config.js','category-model.js','categories.js'];
 fs.mkdirSync(path.join(target,'beta'),{recursive:true});
 for(const name of betaFiles) fs.copyFileSync(path.join(root,'beta',name),path.join(target,'beta',name));
 console.log('Preview packaged: '+files.length+' local-demo files and '+betaFiles.length+' separate beta files (independent test project).');

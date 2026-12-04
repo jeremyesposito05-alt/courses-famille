@@ -1,4 +1,12 @@
 rules_version = '2';
+// Test schema: users/{uid}.workEnabled and household members/{uid}.active
+// remain admin-only. Tasks retain their family/personal/work access category.
+// Optional task tag: {household: ID, id: category ID}; never grants access.
+// households/{hid}/categories/{id}: name (1..40), hex color, replacedBy (ID or
+// empty), creator/updater UIDs (1..128), createdAt/updatedAt server timestamps.
+// Category IDs and creator/creation time are stable. Replacement is permanent:
+// an active category may point only to another active category; a replaced
+// category cannot be changed or deleted. Chains resolve to an active category.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -39,7 +47,7 @@ service cloud.firestore {
         ])
         && d.keys().hasOnly([
           'title', 'notes', 'category', 'priority', 'status', 'dueDate',
-          'createdBy', 'updatedBy', 'createdAt', 'updatedAt'
+          'createdBy', 'updatedBy', 'createdAt', 'updatedAt', 'tag'
         ])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 180
         && d.notes is string && d.notes.size() <= 1000
@@ -53,20 +61,66 @@ service cloud.firestore {
         && d.createdAt is timestamp && d.updatedAt is timestamp;
     }
 
-    function validCreate(categories) {
+    function validTaskTag(hid) {
+      let tag = request.resource.data.get('tag', null);
+      return tag == null || (tag is map
+        && tag.keys().hasAll(['household', 'id'])
+        && tag.keys().hasOnly(['household', 'id'])
+        && tag.household is string && tag.household.matches('^[A-Za-z0-9_-]{1,80}$')
+        && tag.id is string && tag.id.matches('^[A-Za-z0-9_-]{1,80}$')
+        && (hid == '' || tag.household == hid)
+        && activeMember(tag.household)
+        && exists(/databases/$(database)/documents/households/$(tag.household)/categories/$(tag.id))
+        && get(/databases/$(database)/documents/households/$(tag.household)/categories/$(tag.id)).data.replacedBy == '');
+    }
+
+    function validCreate(categories, hid) {
       return allowedTask(categories)
+        && validTaskTag(hid)
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.updatedBy == request.auth.uid
         && request.resource.data.createdAt == request.time
         && request.resource.data.updatedAt == request.time;
     }
 
-    function validUpdate(categories) {
+    function validUpdate(categories, hid) {
       return allowedTask(categories)
+        && (request.resource.data.get('tag', null) == resource.data.get('tag', null)
+          || validTaskTag(hid))
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.updatedBy == request.auth.uid
         && request.resource.data.updatedAt == request.time;
+    }
+
+    function validCategory() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['name','color','replacedBy','createdBy','updatedBy','createdAt','updatedAt'])
+        && d.keys().hasOnly(['name','color','replacedBy','createdBy','updatedBy','createdAt','updatedAt'])
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 40
+        && d.color is string && d.color.matches('^#[0-9a-fA-F]{6}$')
+        && d.replacedBy is string && (d.replacedBy == '' || d.replacedBy.matches('^[A-Za-z0-9_-]{1,80}$'))
+        && d.createdBy is string && d.createdBy.size() > 0 && d.createdBy.size() <= 128
+        && d.updatedBy == request.auth.uid
+        && d.createdAt is timestamp && d.updatedAt == request.time;
+    }
+
+    match /households/{hid}/categories/{categoryId} {
+      allow get, list: if activeMember(hid);
+      allow create: if activeMember(hid) && categoryId.matches('^[A-Za-z0-9_-]{1,80}$')
+        && validCategory() && request.resource.data.replacedBy == ''
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow update: if activeMember(hid) && validCategory()
+        && resource.data.replacedBy == ''
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (request.resource.data.replacedBy == '' || (
+          request.resource.data.replacedBy != categoryId
+          && exists(/databases/$(database)/documents/households/$(hid)/categories/$(request.resource.data.replacedBy))
+          && getAfter(/databases/$(database)/documents/households/$(hid)/categories/$(request.resource.data.replacedBy)).data.replacedBy == ''
+        ));
+      allow delete: if false;
     }
 
     // Les fiches de membres ne peuvent être attribuées que par une opération
@@ -85,15 +139,15 @@ service cloud.firestore {
 
     match /households/{hid}/tasks/{taskId} {
       allow get, list: if activeMember(hid);
-      allow create: if activeMember(hid) && validCreate(['family']);
-      allow update: if activeMember(hid) && validUpdate(['family']);
+      allow create: if activeMember(hid) && validCreate(['family'], hid);
+      allow update: if activeMember(hid) && validUpdate(['family'], hid);
       allow delete: if activeMember(hid);
     }
 
     match /users/{uid}/tasks/{taskId} {
       allow get, list: if owner(uid);
-      allow create: if owner(uid) && validCreate(['personal']);
-      allow update: if owner(uid) && validUpdate(['personal']);
+      allow create: if owner(uid) && validCreate(['personal'], '');
+      allow update: if owner(uid) && validUpdate(['personal'], '');
       allow delete: if owner(uid);
     }
 
@@ -101,8 +155,8 @@ service cloud.firestore {
     // droit interdit aussi lecture, requêtes et suppression des tâches Pro.
     match /users/{uid}/workTasks/{taskId} {
       allow get, list: if workOwner(uid);
-      allow create: if workOwner(uid) && validCreate(['work']);
-      allow update: if workOwner(uid) && validUpdate(['work']);
+      allow create: if workOwner(uid) && validCreate(['work'], '');
+      allow update: if workOwner(uid) && validUpdate(['work'], '');
       allow delete: if workOwner(uid);
     }
 

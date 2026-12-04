@@ -62,6 +62,27 @@
       </div>
       <p id="membershipInfo" class="hint" hidden>Ton compte personnel est prêt. L’accès au foyer de test doit encore être accordé par l’administrateur.</p>
       <p id="accessInfo" class="access-info"></p>
+      <div id="categoryTools" class="category-tools" hidden><button id="categoryOptions" type="button" aria-expanded="false" aria-controls="categoryPanel">Options des catégories</button></div>
+      <section id="categoryPanel" class="category-panel" hidden aria-labelledby="categoryPanelTitle">
+        <h3 id="categoryPanelTitle">Les catégories du foyer</h3>
+        <p class="hint">Chacun peut créer une catégorie, modifier son nom et sa couleur ou la remplacer. Ces choix sont communs au foyer ; ils ne changent pas qui peut voir une priorité.</p>
+        <div id="categoryList"></div>
+        <button id="newCategory" type="button">+ Nouvelle catégorie</button>
+        <form id="categoryForm" hidden>
+          <h4 id="categoryEditorTitle">Nouvelle catégorie</h4>
+          <label for="categoryName">Nom de la catégorie</label><input id="categoryName" required maxlength="40" autocomplete="off">
+          <label for="categoryColor">Couleur</label><input id="categoryColor" type="color" value="#32bba4">
+          <div id="categoryColors" class="color-choices" role="group" aria-label="Couleurs proposées"></div>
+          <span id="categoryPreview" class="category-badge">Ma catégorie</span>
+          <div class="actions"><button id="saveCategory" class="primary" type="submit">Enregistrer la catégorie</button><button id="cancelCategory" type="button">Annuler</button></div>
+          <div id="replacementArea" class="replacement-area" hidden>
+            <label for="categoryReplacement">Remplacer par une catégorie existante</label><select id="categoryReplacement"><option value="">Choisir une autre catégorie</option></select>
+            <p class="hint">Toutes les priorités de cette catégorie afficheront la catégorie choisie. Elles restent dans leur espace actuel.</p>
+            <button id="replaceCategory" type="button">Remplacer cette catégorie</button>
+          </div>
+        </form>
+        <p id="categoryMessage" class="hint" role="status" aria-live="polite"></p>
+      </section>
       <p id="taskCounts" class="counts" aria-live="polite"></p>
       <div class="filters" role="group" aria-label="Filtrer les priorités">
         <button type="button" data-filter="all" aria-pressed="true">Toutes</button>
@@ -69,11 +90,14 @@
         <button type="button" data-filter="today" aria-pressed="false">Aujourd’hui</button>
         <button type="button" data-filter="done" aria-pressed="false">Terminées</button>
       </div>
+      <div id="categoryFilterField" hidden><label for="categoryFilter">Catégorie</label><select id="categoryFilter"><option value="">Toutes les catégories</option></select></div>
       <div id="tasks" class="task-list" aria-live="polite"></div>
       <button class="new-task" id="newTask" type="button" aria-expanded="false" aria-controls="taskForm">+ Nouvelle priorité</button>
       <form id="taskForm" class="task-form" hidden>
         <label for="taskTitle">Quelle priorité ?</label>
         <input id="taskTitle" maxlength="180" required placeholder="Ex. préparer le sac pour la sortie" autocomplete="off">
+        <label for="taskCategory">Pour quelle catégorie ?</label><select id="taskCategory"><option value="">Sans catégorie</option></select>
+        <p id="categoryAvailability" class="hint"></p>
         <label for="taskNotes">Notes facultatives</label>
         <textarea id="taskNotes" maxlength="1000" rows="2" placeholder="Un détail utile pour s’organiser…"></textarea>
         <div class="cols">

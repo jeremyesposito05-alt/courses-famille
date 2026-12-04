@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
-import { doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, serverTimestamp, onSnapshot } from "firebase/firestore";
+import { doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, serverTimestamp, onSnapshot, writeBatch, deleteField } from "firebase/firestore";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const rules = readFileSync(resolve(here, "../../firebase/firestore-beta.rules"), "utf8");
@@ -61,6 +61,87 @@ beforeEach(async () => {
   await profile(maman, false);
 });
 after(async () => { if (env) await env.cleanup() });
+
+const categoryRef = (uid, id, hid=FAMILY) => doc(db(uid), 'households', hid, 'categories', id);
+const categoryData = (uid, changes={}) => ({name:'Factures',color:'#f47d55',replacedBy:'',createdBy:uid,updatedBy:uid,createdAt:serverTimestamp(),updatedAt:serverTimestamp(),...changes});
+const categoryChange = (uid, changes={}) => ({updatedBy:uid,updatedAt:serverTimestamp(),...changes});
+const tag = id => ({household:FAMILY,id});
+
+test('Chaque membre peut créer et renommer une catégorie du foyer', async()=>{
+  await assertSucceeds(setDoc(categoryRef(papa,'factures'),categoryData(papa)));
+  await assertSucceeds(getDocs(collection(db(maman),'households',FAMILY,'categories')));
+  await assertSucceeds(updateDoc(categoryRef(maman,'factures'),categoryChange(maman,{name:'Administration',color:'#26445e'})));
+  const saved=await getDoc(categoryRef(papa,'factures'));
+  if(saved.data().name!=='Administration'||saved.data().createdBy!==papa)throw new Error('Modification partagée incorrecte');
+  await assertFails(deleteDoc(categoryRef(maman,'factures')));
+});
+
+test('Les catégories sont interdites aux anonymes, étrangers et membres révoqués',async()=>{
+  await setDoc(categoryRef(papa,'famille'),categoryData(papa));
+  for(const client of [db(outsider),env.unauthenticatedContext().firestore()]){
+    const ref=doc(client,'households',FAMILY,'categories','famille');
+    await assertFails(getDoc(ref));await assertFails(getDocs(collection(client,'households',FAMILY,'categories')));
+    await assertFails(setDoc(doc(client,'households',FAMILY,'categories','nouveau'),categoryData(outsider)));
+    await assertFails(updateDoc(ref,categoryChange(outsider,{name:'Intrusion'})));
+  }
+  await member(maman,false);
+  await assertFails(getDoc(categoryRef(maman,'famille')));
+  await assertFails(updateDoc(categoryRef(maman,'famille'),categoryChange(maman,{name:'Intrusion'})));
+  await assertFails(setDoc(categoryRef(papa,'autre','autre-foyer'),categoryData(papa)));
+});
+
+test('Le schéma des catégories est contrôlé à la création et à la modification',async()=>{
+  const invalid=[{name:''},{name:'x'.repeat(41)},{name:4},{color:'red'},{color:'url(https://example.com)'},{extra:true},{createdBy:maman},{updatedBy:maman},{createdAt:new Date(0)},{updatedAt:new Date(0)}];
+  for(const change of invalid)await assertFails(setDoc(categoryRef(papa,'invalid'),categoryData(papa,change)));
+  await setDoc(categoryRef(papa,'valid'),categoryData(papa));
+  for(const change of [...invalid,{name:deleteField()},{color:deleteField()},{createdBy:'x'.repeat(129)}])await assertFails(updateDoc(categoryRef(papa,'valid'),categoryChange(papa,change)));
+  await assertFails(setDoc(categoryRef(papa,'x'.repeat(81)),categoryData(papa)));
+});
+
+test('Le remplacement conserve les tâches et permet une chaîne sans cycle',async()=>{
+  for(const id of ['a','b','c'])await setDoc(categoryRef(papa,id),categoryData(papa,{name:id}));
+  await setDoc(familyTask('tagged'),task(papa,'family',{tag:tag('a')}));
+  await assertSucceeds(updateDoc(categoryRef(maman,'a'),categoryChange(maman,{replacedBy:'b'})));
+  await assertSucceeds(updateDoc(categoryRef(papa,'b'),categoryChange(papa,{replacedBy:'c'})));
+  await assertSucceeds(updateDoc(familyTask('tagged'),{status:'done',updatedBy:papa,updatedAt:serverTimestamp()}));
+  const saved=await getDoc(familyTask('tagged'));
+  if(saved.data().tag.id!=='a'||saved.data().category!=='family')throw new Error('Priorité altérée par le regroupement');
+  await assertFails(updateDoc(categoryRef(papa,'a'),categoryChange(papa,{replacedBy:''})));
+  await assertFails(updateDoc(categoryRef(papa,'c'),categoryChange(papa,{replacedBy:'a'})));
+});
+
+test('Les remplacements invalides et les cycles atomiques sont refusés',async()=>{
+  for(const id of ['a','b'])await setDoc(categoryRef(papa,id),categoryData(papa));
+  for(const id of ['a','absent','../other'])await assertFails(updateDoc(categoryRef(papa,'a'),categoryChange(papa,{replacedBy:id})));
+  await assertFails(setDoc(categoryRef(papa,'new'),categoryData(papa,{replacedBy:'a'})));
+  const client=db(papa),batch=writeBatch(client);
+  batch.update(doc(client,'households',FAMILY,'categories','a'),categoryChange(papa,{replacedBy:'b'}));
+  batch.update(doc(client,'households',FAMILY,'categories','b'),categoryChange(papa,{replacedBy:'a'}));
+  await assertFails(batch.commit());
+});
+
+test('Les étiquettes sont facultatives, valides et limitées au bon foyer',async()=>{
+  await setDoc(categoryRef(papa,'a'),categoryData(papa));
+  await assertSucceeds(setDoc(familyTask('legacy'),task(papa)));
+  await assertSucceeds(updateDoc(familyTask('legacy'),{tag:tag('a'),updatedBy:papa,updatedAt:serverTimestamp()}));
+  for(const value of [{household:FAMILY,id:'absent'},{household:'autre-foyer',id:'a'},{household:FAMILY,id:'../a'},'a',{...tag('a'),extra:true}]){
+    await assertFails(setDoc(familyTask('invalid-tag'),task(papa,'family',{tag:value})));
+    await assertFails(updateDoc(familyTask('legacy'),{tag:value,updatedBy:papa,updatedAt:serverTimestamp()}));
+  }
+  await assertSucceeds(updateDoc(familyTask('legacy'),{tag:null,updatedBy:papa,updatedAt:serverTimestamp()}));
+});
+
+test('Partager une catégorie ne révèle aucune tâche personnelle ou Pro',async()=>{
+  await setDoc(categoryRef(papa,'a'),categoryData(papa));
+  await assertSucceeds(setDoc(privateTask(papa,'tagged'),task(papa,'personal',{tag:tag('a')})));
+  await assertSucceeds(setDoc(workTask(papa,'tagged'),task(papa,'work',{tag:tag('a')})));
+  await assertFails(getDoc(doc(db(maman),'users',papa,'tasks','tagged')));
+  await assertFails(getDoc(doc(db(maman),'users',papa,'workTasks','tagged')));
+  await assertFails(setDoc(workTask(maman,'tagged'),task(maman,'work',{tag:tag('a')})));
+  await member(papa,false);
+  await assertSucceeds(updateDoc(privateTask(papa,'tagged'),{status:'done',updatedBy:papa,updatedAt:serverTimestamp()}));
+  await assertFails(setDoc(privateTask(papa,'new'),task(papa,'personal',{tag:tag('a')})));
+});
 
 test("Deux membres du foyer peuvent lire les mêmes tâches familiales", async () => {
   await assertSucceeds(setDoc(familyTask("shopping"), task(papa)));
